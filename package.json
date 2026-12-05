@@ -38,5 +38,8 @@
     "vite-plugin-pwa": "1.2.0",
     "vue-tsc": "3.3.13",
     "xml-crypto": "6.1.2"
+  },
+  "dotrino": {
+    "site": "facturero"
   }
 }
