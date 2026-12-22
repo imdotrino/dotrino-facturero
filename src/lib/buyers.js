@@ -98,6 +98,17 @@ export function resolveBuyer (key, buyers) {
   return buyers.find((b) => b.key === key) || null
 }
 
+/**
+ * La clave del comprador registrado con esa identificación, o '' si no está: el formulario
+ * lo pide. Caer en consumidor final sería facturarle a otro.
+ * @param {Partial<Buyer>} buyer
+ * @param {Buyer[]} buyers
+ */
+export function findBuyerKey (buyer, buyers) {
+  if (buyer.idType === '07') return FINAL_CONSUMER_KEY
+  return buyers.find((b) => b.idType === buyer.idType && b.id === buyer.id)?.key || ''
+}
+
 /** Búsqueda por nombre, identificación o correo; consumidor final siempre primero. */
 /**
  * @param {StoredBuyer[]} buyers

@@ -4,7 +4,7 @@
 // como quedó y se autoguarda. Un borrador de trabajo que se abrió desde uno guardado lleva
 // `savedKey`: guardar otra vez lo actualiza en su sitio, y emitirlo lo quita de la lista.
 
-import { FINAL_CONSUMER_KEY } from './buyers.js'
+import { FINAL_CONSUMER_KEY, findBuyerKey } from './buyers.js'
 
 /** @typedef {import('../types').Draft} Draft */
 
@@ -34,10 +34,8 @@ export function isBlankDraft (draft) {
 export function draftFromInvoice (invoice, buyers) {
   const d = invoice.draft
   const snapshot = d.buyer || {}
-  let buyerKey = ''
-  if (snapshot.idType === '07') buyerKey = FINAL_CONSUMER_KEY
-  else if (d.buyerKey && buyers.some((b) => b.key === d.buyerKey)) buyerKey = d.buyerKey
-  else buyerKey = buyers.find((b) => b.idType === snapshot.idType && b.id === snapshot.id)?.key || ''
+  const known = snapshot.idType !== '07' && d.buyerKey && buyers.some((b) => b.key === d.buyerKey)
+  const buyerKey = known ? d.buyerKey : findBuyerKey(snapshot, buyers)
   return JSON.parse(JSON.stringify({
     issuerId: invoice.issuerId,
     buyerKey,

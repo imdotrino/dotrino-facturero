@@ -27,6 +27,18 @@ export function codeOf (e) {
 }
 
 /**
+ * Si el error dice que el SRI ya tiene la factura y por eso no se corrigió, cómo quedó y por
+ * qué; si no, `null`.
+ * @param {unknown} e
+ * @returns {{ notice: import('../types').InvoiceNotice, invoice: import('../types').Invoice } | null}
+ */
+export function noticeOf (e) {
+  const code = codeOf(e)
+  const invoice = /** @type {CodedError} */ (e)?.invoice
+  return invoice && (code === 'already-authorized' || code === 'still-processing') ? { notice: code, invoice } : null
+}
+
+/**
  * Lo que se cuenta de algo lanzado: su `message`, o el valor tal cual si no lo trae
  * (lo mismo que `${e?.message || e}`).
  * @param {unknown} e

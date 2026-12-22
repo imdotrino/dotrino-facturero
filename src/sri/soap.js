@@ -11,6 +11,7 @@
 // alternativo escondido.
 
 import { codeError, messageOf } from '../lib/errors.js'
+import { parseXml, first, child, children, childText } from './dom.js'
 /** @typedef {import('../types').SriMessage} SriMessage */
 
 /** @type {Readonly<Record<string, string>>} */
@@ -95,64 +96,11 @@ function readMessages (node) {
  */
 function parseSoap (text, Parser) {
   if (!Parser) throw codeError('no-xml-parser', 'no DOMParser available')
-  let doc
-  try {
-    doc = new Parser().parseFromString(text, 'text/xml')
-  } catch (e) {
-    throw codeError('sri-bad-response', `the SRI answered something that is not XML: ${String(text).slice(0, 200)}`, { cause: e })
-  }
-  if (!doc?.documentElement || doc.getElementsByTagName('parsererror').length > 0) {
-    throw codeError('sri-bad-response', `the SRI answered something that is not XML: ${String(text).slice(0, 200)}`)
-  }
+  const doc = parseXml(text, Parser)
+  if (!doc) throw codeError('sri-bad-response', `the SRI answered something that is not XML: ${String(text).slice(0, 200)}`)
   const fault = first(doc, 'Fault')
   if (fault) throw codeError('sri-fault', `SOAP fault: ${childText(fault, 'faultstring') || fault.textContent}`)
   return doc
-}
-
-const localName = (/** @type {Element} */ n) => n.localName || String(n.nodeName).replace(/^.*:/, '')
-
-/**
- * @param {Element | null} node
- * @returns {Element[]}
- */
-function elementChildren (node) {
-  if (!node) return []
-  return /** @type {Element[]} */ (Array.from(node.childNodes || []).filter((n) => n.nodeType === 1))
-}
-
-/**
- * @param {Element | null} node
- * @param {string} name
- */
-function child (node, name) {
-  return elementChildren(node).find((n) => localName(n) === name) || null
-}
-
-/**
- * @param {Element | null} node
- * @param {string} name
- */
-function children (node, name) {
-  return elementChildren(node).filter((n) => localName(n) === name)
-}
-
-/**
- * @param {Element | null} node
- * @param {string} name
- */
-function childText (node, name) {
-  const c = child(node, name)
-  return c ? c.textContent.trim() : ''
-}
-
-/**
- * @param {Document} doc
- * @param {string} name
- */
-function first (doc, name) {
-  const all = doc.getElementsByTagName('*')
-  for (let i = 0; i < all.length; i++) if (localName(all[i]) === name) return all[i]
-  return null
 }
 
 /**

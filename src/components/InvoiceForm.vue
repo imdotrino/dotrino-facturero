@@ -15,7 +15,7 @@ import { requestUnlock } from './UnlockDialog.vue'
 import BuyerPicker from './BuyerPicker.vue'
 import ProductPicker from './ProductPicker.vue'
 import { lineFromProduct } from '../lib/products.js'
-import { codeError, codeOf } from '../lib/errors.js'
+import { codeError, codeOf, noticeOf } from '../lib/errors.js'
 
 /** @import { PropType } from 'vue' */
 /** @typedef {import('../types').Draft} Draft */
@@ -235,6 +235,9 @@ async function submit () {
     await refreshSettings()
     emit('emitted', invoice)
   } catch (e) {
+    // El SRI ya la tenía: se enseña como quedó y por qué no se corrigió.
+    const stop = noticeOf(e)
+    if (stop) { emit('emitted', stop.invoice, stop.notice); return }
     console.error('[facturero] emit:', e)
     toast(errorText(e), 'error')
   } finally {

@@ -4,8 +4,10 @@ import { t, errorText } from '../i18n.js'
 import { state, toast, refreshDrafts } from '../state.js'
 import { getInvoice, openInForm } from '../lib/repo.js'
 import { draftFromInvoice } from '../lib/drafts.js'
-import { submitInvoice, checkAuthorization } from '../lib/emit.js'
+import { submitInvoice, checkAuthorization, ensureCorrectable, authorizedAnotherVersion } from '../lib/emit.js'
+import { readAuthorizedInvoice } from '../sri/invoiceReader.js'
 import { gunzipText, downloadBlob } from '../lib/bytes.js'
+import { noticeOf } from '../lib/errors.js'
 import { money, sriDateTime } from '../lib/format.js'
 import { vatRate } from '../sri/catalog.js'
 import { issuerName } from '../lib/issuers.js'
@@ -13,11 +15,14 @@ import RidePrint from './RidePrint.vue'
 
 /** @import { PropType } from 'vue' */
 /** @typedef {import('../types').Invoice} Invoice */
+/** @typedef {import('../types').InvoiceNotice} InvoiceNotice */
 
-const props = defineProps({ invoiceRef: { type: /** @type {PropType<{ day: string, accessKey: string }>} */ (Object), required: true } })
+const props = defineProps({ invoiceRef: { type: /** @type {PropType<{ day: string, accessKey: string, notice?: InvoiceNotice }>} */ (Object), required: true } })
 const emit = defineEmits(['close', 'correct', 'copied'])
 
 const invoice = ref(/** @type {Invoice | null} */ (null))
+// Por qué no se corrigió: se queda en pantalla, no en un aviso que se va solo.
+const notice = ref(/** @type {InvoiceNotice | null} */ (props.invoiceRef.notice ?? null))
 
 /** La factura ya cargada; las acciones solo se ofrecen con ella en pantalla. */
 function current () {
@@ -26,7 +31,7 @@ function current () {
 }
 const loading = ref(true)
 const busy = ref(false)
-const printing = ref(false)
+const printing = ref(/** @type {import('../types').InvoiceDocument | null} */ (null))
 
 const canShareFiles = typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' &&
   navigator.canShare({ files: [new File(['x'], 'x.xml', { type: 'application/xml' })] })
@@ -54,8 +59,10 @@ async function load () {
 async function run (fn) {
   busy.value = true
   try {
-    const next = await fn(current())
+    const before = current()
+    const next = await fn(before)
     invoice.value = next
+    notice.value = authorizedAnotherVersion(before, next) ? 'already-authorized' : null
     if (next.lastError) toast(errorText(next.lastError), 'error')
   } catch (e) {
     console.error('[facturero] detail action:', e)
@@ -68,14 +75,37 @@ async function run (fn) {
 const check = () => run((inv) => checkAuthorization(inv))
 const resend = () => run((inv) => submitInvoice(inv))
 
+// Se pregunta al SRI antes de abrir el formulario, para no corregir en vano una que ya vale.
+async function correct () {
+  busy.value = true
+  try {
+    emit('correct', await ensureCorrectable(current()))
+  } catch (e) {
+    const stop = noticeOf(e)
+    if (stop) {
+      invoice.value = stop.invoice
+      notice.value = stop.notice
+    } else {
+      console.error('[facturero] correct:', e)
+      toast(errorText(e), 'error')
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
 function fileBase () {
   return `${current().number}_${current().accessKey}`
 }
 
-async function authorizedFile () {
+async function authorizedXmlText () {
   const gz = current().authorizedXmlGz
   if (!gz) throw new Error(`invoice ${current().accessKey} has no authorized XML`)
-  return new File([await gunzipText(gz)], `${fileBase()}.xml`, { type: 'application/xml' })
+  return gunzipText(gz)
+}
+
+async function authorizedFile () {
+  return new File([await authorizedXmlText()], `${fileBase()}.xml`, { type: 'application/xml' })
 }
 
 async function download () {
@@ -114,8 +144,13 @@ async function copyAsNew () {
   }
 }
 
-function print () {
-  printing.value = true
+async function print () {
+  try {
+    printing.value = readAuthorizedInvoice(await authorizedXmlText())
+  } catch (e) {
+    console.error('[facturero] print:', e)
+    toast(errorText(e), 'error')
+  }
 }
 
 onMounted(async () => {
@@ -146,6 +181,7 @@ onMounted(async () => {
       </header>
 
       <p v-if="invoice.environment === '1'" class="banner warn">{{ t('testEnvironment') }}</p>
+      <p v-if="notice" class="banner warn" role="status" data-testid="detail-notice">{{ t(`detail.notice.${notice}`) }}</p>
       <p v-if="invoice.status === 'received'" class="banner">{{ t('detail.received') }}</p>
 
       <div v-if="invoice.lastError" class="banner error" role="alert" data-testid="last-error">
@@ -166,7 +202,7 @@ onMounted(async () => {
       <div class="actions wrap">
         <button class="btn" :disabled="busy || !checkable" data-testid="check-authorization" @click="check">{{ t('detail.check') }}</button>
         <button class="btn" :disabled="busy || !resendable" data-testid="resend" @click="resend">{{ t('detail.resend') }}</button>
-        <button class="btn" :disabled="busy || !correctable" data-testid="correct" @click="emit('correct', invoice)">{{ t('detail.correct') }}</button>
+        <button class="btn" :disabled="busy || !correctable" data-testid="correct" @click="correct">{{ t('detail.correct') }}</button>
         <button class="btn" :disabled="busy" data-testid="copy-as-new" @click="copyAsNew">{{ t('detail.copyAsNew') }}</button>
       </div>
       <div class="actions wrap">
@@ -206,7 +242,7 @@ onMounted(async () => {
         </div>
       </section>
 
-      <RidePrint v-if="printing" :invoice="invoice" @done="printing = false" />
+      <RidePrint v-if="printing" :invoice="invoice" :doc="printing" @done="printing = null" />
     </template>
   </section>
 </template>

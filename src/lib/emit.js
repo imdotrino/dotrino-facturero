@@ -15,12 +15,14 @@ import { buildInvoiceXml, toBase64Utf8 } from '../sri/xml.js'
 import { signDocument } from '../sri/xades.js'
 import { computeInvoice, validate } from '../sri/invoice.js'
 import { receptionEnvelope, authorizationEnvelope, parseReception, parseAuthorization, callSri } from '../sri/soap.js'
-import { listIssuers, saveIssuer, saveInvoice, listSignatureRecords } from './repo.js'
+import { readInvoice, invoiceData } from '../sri/invoiceReader.js'
+import { listIssuers, listBuyers, saveIssuer, saveInvoice, listSignatureRecords } from './repo.js'
 import { currentSigner } from './signature.js'
 import { issuerProblems } from './issuers.js'
+import { findBuyerKey } from './buyers.js'
 import { ecuadorToday } from './dates.js'
 import { gzipText, gunzipText } from './bytes.js'
-import { codeError, codeOf } from './errors.js'
+import { codeError, codeOf, messageOf } from './errors.js'
 
 /** @typedef {import('../types').Draft} Draft */
 /** @typedef {import('../types').DraftWithBuyer} DraftWithBuyer */
@@ -111,16 +113,49 @@ export async function emitInvoice (draft, { onProgress = () => {} } = {}) {
 }
 
 /**
+ * Antes de corregir: si no se sabe en qué quedó el último envío (nunca hubo respuesta, o fue
+ * un error de red), se le pregunta al SRI. Puede tenerla ya autorizada, y corregirla dejaría
+ * en la app datos distintos de los que valen.
+ *
+ * Devuelve la factura que se puede corregir. Lanza `already-authorized` o `still-processing`
+ * (con la factura ya puesta al día en `invoice`), o `correction-check-failed` si no hubo cómo
+ * preguntar: sin respuesta no se corrige.
+ * @param {Invoice} invoice
+ * @returns {Promise<Invoice>}
+ */
+export async function ensureCorrectable (invoice) {
+  if (!['returned', 'rejected', 'signed'].includes(invoice.status)) throw codeError('not-correctable', `an invoice in state ${invoice.status} cannot be corrected`)
+  if (invoice.status !== 'signed' && !invoice.lastError) return invoice
+  let next
+  try {
+    const auth = await queryAuthorization(invoice.environment, invoice.accessKey)
+    if (!auth) return invoice
+    next = await applyAuthorization(invoice, auth)
+  } catch (e) {
+    if (!codeOf(e)?.startsWith('sri-')) throw e
+    throw codeError('correction-check-failed', `could not ask the SRI about ${invoice.accessKey} before correcting it: ${messageOf(e)}`, { cause: e })
+  }
+  await saveInvoice(next)
+  if (next.status === 'authorized') throw codeError('already-authorized', `the SRI had already authorized ${invoice.accessKey}`, { invoice: next })
+  if (next.status === 'received') throw codeError('still-processing', `the SRI is still processing ${invoice.accessKey}`, { invoice: next })
+  return next
+}
+
+/**
  * Corrige una factura DEVUELTA o NO AUTORIZADA: misma clave, mismo número, misma fecha y
  * mismo emisor (ficha técnica §5.10), con los datos del comprador y las líneas nuevos.
+ *
+ * Si el SRI ya había autorizado lo que se envió antes, la corrección no vale: lanza
+ * `already-authorized` con la factura autorizada, también si se descubre al reenviar (43/70).
  */
 /**
- * @param {Invoice} invoice
+ * @param {Invoice} original
  * @param {DraftWithBuyer} draft
  * @param {ProgressOpts} [opts]
  */
-export async function correctInvoice (invoice, draft, { onProgress = () => {} } = {}) {
-  if (!['returned', 'rejected', 'signed'].includes(invoice.status)) throw codeError('not-correctable', `an invoice in state ${invoice.status} cannot be corrected`)
+export async function correctInvoice (original, draft, { onProgress = () => {} } = {}) {
+  onProgress('checking')
+  const invoice = await ensureCorrectable(original)
   const { issuer, problems } = await prepare(invoice.issuerId, { ...draft, issuerId: invoice.issuerId })
   for (const k of /** @type {const} */ (['ruc', 'establishment', 'emissionPoint', 'environment'])) {
     if (issuer[k] !== invoice.issuer[k]) throw codeError('issuer-changed', `the issuer ${k} changed since this invoice was numbered`)
@@ -142,7 +177,19 @@ export async function correctInvoice (invoice, draft, { onProgress = () => {} } 
     messages: [],
   }
   await saveInvoice(updated)
-  return submitInvoice(updated, { onProgress })
+  const sent = await submitInvoice(updated, { onProgress })
+  if (authorizedAnotherVersion(updated, sent)) throw codeError('already-authorized', `the SRI had already authorized an earlier version of ${sent.accessKey}`, { invoice: sent })
+  return sent
+}
+
+/**
+ * ¿El SRI autorizó otra versión de la que tenía la app? Pasa al corregir una que él ya
+ * tenía: `applyAuthorization` pone entonces los datos de la autorizada, y su XML.
+ * @param {Invoice} before
+ * @param {Invoice} after
+ */
+export function authorizedAnotherVersion (before, after) {
+  return after.status === 'authorized' && after.signedXmlGz !== before.signedXmlGz
 }
 
 /** Envía a recepción y, si la recibe, consulta la autorización. */
@@ -190,45 +237,77 @@ export async function checkAuthorization (invoice, { waits = [0], onProgress = (
   for (const wait of waits) {
     onProgress('authorizing')
     if (wait) await sleep(wait)
-    let answer
+    let next
     try {
-      answer = parseAuthorization(await callSri(current.environment, 'AutorizacionComprobantesOffline', authorizationEnvelope(current.accessKey)))
+      const auth = await queryAuthorization(current.environment, current.accessKey)
+      if (!auth || auth.state === 'EN PROCESO') continue
+      next = await applyAuthorization(current, auth)
     } catch (e) {
       return recordError(current, e)
     }
-    const auth = pickAuthorization(answer.authorizations)
-    if (!auth || auth.state === 'EN PROCESO') continue
-    if (auth.state === 'AUTORIZADO') {
-      // Sin número o sin comprobante no hay RIDE ni XML válidos que entregar: se para.
-      if (!auth.number || !auth.document) return recordError(current, codeError('sri-bad-response', 'authorized without authorization number or document'))
-      current = {
-        ...current,
-        status: 'authorized',
-        messages: auth.messages,
-        lastError: null,
-        authorization: { number: auth.number, date: auth.date, environment: auth.environment },
-        authorizedXmlGz: await gzipText(authorizedXml(auth)),
-        history: [...(current.history || []), { at: Date.now(), step: 'authorization', state: auth.state, messages: auth.messages }],
-      }
-      await saveInvoice(current)
-      return current
-    }
-    if (auth.state === 'NO AUTORIZADO') {
-      current = {
-        ...current,
-        status: 'rejected',
-        messages: auth.messages,
-        lastError: null,
-        history: [...(current.history || []), { at: Date.now(), step: 'authorization', state: auth.state, messages: auth.messages }],
-      }
-      await saveInvoice(current)
-      return current
-    }
-    return recordError(current, codeError('sri-bad-response', `unexpected authorization state: ${auth.state}`))
+    await saveInvoice(next)
+    return next
   }
   current = { ...current, lastCheckAt: Date.now() }
   await saveInvoice(current)
   return current
+}
+
+/**
+ * Lo que dice el SRI de una clave de acceso, o `null` si no la tiene.
+ * @param {string} environment
+ * @param {string} accessKey
+ */
+export async function queryAuthorization (environment, accessKey) {
+  const answer = parseAuthorization(await callSri(environment, 'AutorizacionComprobantesOffline', authorizationEnvelope(accessKey)))
+  return pickAuthorization(answer.authorizations)
+}
+
+/**
+ * La factura como la deja la respuesta del SRI. No la guarda.
+ * @param {Invoice} invoice
+ * @param {Authorization} auth
+ * @returns {Promise<Invoice>}
+ */
+export async function applyAuthorization (invoice, auth) {
+  if (auth.state === 'EN PROCESO') return { ...invoice, status: 'received', messages: auth.messages, lastError: null }
+  /** @type {Pick<Invoice, 'messages' | 'lastError' | 'history'>} */
+  const answered = {
+    messages: auth.messages,
+    lastError: null,
+    history: [...(invoice.history || []), { at: Date.now(), step: 'authorization', state: auth.state, messages: auth.messages }],
+  }
+  if (auth.state === 'NO AUTORIZADO') return { ...invoice, ...answered, status: 'rejected' }
+  if (auth.state !== 'AUTORIZADO') throw codeError('sri-bad-response', `unexpected authorization state: ${auth.state}`)
+  // Sin número o sin comprobante no hay RIDE ni XML válidos que entregar: se para.
+  if (!auth.number || !auth.document) throw codeError('sri-bad-response', 'authorized without authorization number or document')
+  return {
+    ...invoice,
+    ...await dataFromDocument(invoice, auth.document),
+    ...answered,
+    status: 'authorized',
+    authorization: { number: auth.number, date: auth.date, environment: auth.environment },
+    authorizedXmlGz: await gzipText(authorizedXml(auth)),
+  }
+}
+
+/**
+ * Los datos que valen son los del comprobante que el SRI autorizó. Si es el mismo que se
+ * envió no cambia nada; si es otro (o no se tenía ninguno), se sacan de su XML.
+ * @param {Invoice} invoice
+ * @param {string} document
+ * @returns {Promise<Partial<Invoice>>}
+ */
+async function dataFromDocument (invoice, document) {
+  const sent = invoice.signedXmlGz ? (await gunzipText(invoice.signedXmlGz)).trim() : ''
+  if (sent === document) return {}
+  const doc = readInvoice(document)
+  if (doc.accessKey !== invoice.accessKey) throw codeError('sri-bad-response', `asked for ${invoice.accessKey} and the SRI sent ${doc.accessKey}`)
+  if (sent && JSON.stringify(readInvoice(sent)) === JSON.stringify(doc)) return {}
+  return {
+    ...invoiceData(doc, invoice.issuerId, findBuyerKey(doc.buyer, await listBuyers())),
+    signedXmlGz: await gzipText(document),
+  }
 }
 
 /** Si hay varias (se corrigió y reenvió), vale la autorizada; si no, la más reciente. */

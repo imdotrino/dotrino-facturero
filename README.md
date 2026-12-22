@@ -21,8 +21,10 @@ Este README es para quien desarrolla.
 | Abrir la firma | `src/sri/p12.js` | node-forge; la llave se importa a WebCrypto **no extraíble** |
 | Firmar | `src/sri/xades.js` | XAdES-BES, RSA-SHA1, plantilla de [ec-sri-invoice-signer](https://github.com/bryancalisto/ec-sri-invoice-signer) |
 | Enviar y consultar | `src/sri/soap.js` | directo al SRI, **sin servidor intermedio** |
+| Leer un comprobante | `src/sri/invoiceReader.js` | del XML a los datos de la app (lo contrario de `xml.js`) |
+| Recuperar | `src/lib/recover.js` | por clave de acceso, consultando al SRI |
 | Guardar | `src/lib/repo.js` | `@dotrino/store`, un hilo por día |
-| RIDE | `src/components/RidePrint.vue` | HTML + diálogo de impresión; código de barras en `src/lib/code128.js` |
+| RIDE | `src/components/RidePrint.vue` | HTML + diálogo de impresión, con los datos del XML **autorizado**; código de barras en `src/lib/code128.js` |
 
 ### Llamar al SRI desde el navegador
 
@@ -171,6 +173,37 @@ falla con `sri-unreachable` y se ve en pantalla. No hay relevo de respaldo.
 reenvía **con la misma clave, número y fecha** (ficha técnica §5.10). El secuencial se
 reserva antes de firmar: un fallo deja un hueco, nunca un número repetido.
 
+**Valen los datos que autorizó el SRI** (`applyAuthorization`, en `src/lib/emit.js`). Si el
+comprobante autorizado es el que se envió, la factura no cambia. Si es otro, el emisor, el
+comprador, las líneas y los totales se sacan de su XML.
+
+### Consultar antes de corregir
+
+- **Cuándo:** si la factura está en `signed` o su último envío quedó con error
+  (`lastError`), `ensureCorrectable` pregunta primero por su clave. Se hace al pulsar
+  «Corregir» y otra vez al enviar la corrección.
+- **Autorizada:** se guarda como autorizada y no se corrige. **En proceso:** pasa a `received`
+  y no se corrige. Las dos se explican en el detalle.
+- **Sin respuesta del SRI:** no se deja corregir (`correction-check-failed`).
+- **43/70 al reenviar** («ya la tengo»): se consulta, y si lo autorizado es lo de antes, quedan
+  esos datos y se avisa de que la corrección no se aplicó.
+
+### Recuperar una factura
+
+**Facturas → Recuperar factura.** Se pegan claves de acceso (una por línea, con o sin espacios
+y guiones) o se sube el XML.
+
+- **La fuente es siempre el SRI:** del archivo subido solo se saca la clave. Se consulta
+  `AutorizacionComprobantesOffline` en el ambiente que dice la clave.
+- **Emisor:** el que tenga ese RUC, serie y ambiente. Si no existe, se dice cuál crear.
+- **Ya guardada:** si está autorizada no se toca; en otro estado queda como diga el SRI.
+- **Secuencial:** si el recuperado es mayor o igual que el siguiente del emisor, el siguiente
+  pasa a ser recuperado + 1. Nunca baja.
+- **Los importes se copian del XML**, no se recalculan: otro sistema pudo redondear distinto.
+- **Lo que no entra:** otros tipos de comprobante, y facturas con ICE, otros cargos (fletes,
+  seguros…) o formas de pago fuera de la tabla 24. Se rechazan diciéndolo
+  (`sri-unsupported-invoice`), porque la app no sabría enseñar un total que cuadre.
+
 ## Desarrollo
 
 ```bash
@@ -186,15 +219,16 @@ npm run test:e2e   # navegador + SRI de PRUEBAS (necesita red)
     firmador.
   - Genera los certificados de prueba con openssl en cada corrida. **Ningún `.p12` entra
     al repo.**
-- **`npm run test:e2e`** recorre emisor → firma → emisión → respuesta real del SRI →
+  - Recuperar y corregir (`test/recover.test.js`) corren con el almacén en memoria y
+    respuestas del SRI sintéticas (`test/helpers/`).
+- **`test/e2e/recover.e2e.mjs`** hace lo mismo en el navegador, con el SRI interceptado.
+- **`npm run test:e2e`** recorre además emisor → firma → emisión → respuesta real del SRI →
   recarga. La firma de prueba no está acreditada, así que lo esperado es **NO AUTORIZADO
   (39)**.
+- **Con una firma acreditada funciona:** el dueño la usa en producción (dicho por él el
+  2026-12-22).
 
 ## Pendiente
-
-- **Probar con una firma acreditada.** El SRI de pruebas comprueba la cadena de confianza
-  antes que la firma. Con un certificado autofirmado no se puede saber si acepta el XAdES.
-  Hace falta una firma real y un RUC habilitado en pruebas.
 
 - Notas de crédito, retenciones y guías de remisión.
 - Enviar el XML y el RIDE al correo del comprador. Hoy se descargan, se imprimen o se

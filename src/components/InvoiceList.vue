@@ -11,6 +11,7 @@ import { gunzipText, downloadBlob } from '../lib/bytes.js'
 import { zipStore } from '../lib/zip.js'
 import { money } from '../lib/format.js'
 import { codeOf } from '../lib/errors.js'
+import RecoverCard from './RecoverCard.vue'
 
 /** @typedef {import('../types').Invoice} Invoice */
 /** @typedef {import('../types').Draft} Draft */
@@ -116,6 +117,16 @@ async function load () {
   }
 }
 
+const recovering = ref(false)
+
+// La lista pasa al mes de la recuperada: si no, parecería que no se guardó.
+/** @param {Invoice} invoice */
+function onRecovered (invoice) {
+  const target = invoice.day.slice(0, 7)
+  if (month.value === target) load()
+  else month.value = target
+}
+
 async function downloadMonth () {
   try {
     // Una carpeta por RUC y ambiente: las de pruebas no se mezclan con las que valen.
@@ -187,6 +198,9 @@ onMounted(load)
       <input v-model="query" class="grow" type="search" :placeholder="t('list.search')" :aria-label="t('list.search')" data-testid="search" />
       <button class="btn primary" data-testid="new-invoice" @click="emit('new')">{{ t('tabs.new') }}</button>
     </div>
+
+    <button class="btn" :aria-expanded="recovering" data-testid="open-recover" @click="recovering = !recovering">{{ t('recover.title') }}</button>
+    <RecoverCard v-if="recovering" @recovered="onRecovered" @open="emit('open', $event)" @settings="emit('settings')" />
 
     <p v-if="!loading && invoices.length === 0" class="muted center" data-testid="empty">{{ t('list.empty') }}</p>
 

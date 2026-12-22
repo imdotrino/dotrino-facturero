@@ -3,29 +3,35 @@
 // Se arma en HTML y se imprime con el diálogo del navegador, que también guarda en PDF:
 // ni librería de PDF ni servicio externo. Solo existe para facturas AUTORIZADAS: un RIDE
 // sin número de autorización no tiene validez.
+//
+// Lo impreso sale de `doc`, leído del XML autorizado: es lo que vale. De `invoice` solo salen
+// la autorización y el emisor del que tomar el logo.
 import { computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { t } from '../i18n.js'
 import { state } from '../state.js'
 import { code128Svg } from '../lib/code128.js'
 import { sriDateTime } from '../lib/format.js'
-import { VAT_RATES, RIMPE_LEGENDS, PAYMENT_METHODS } from '../sri/catalog.js'
+import { VAT_RATES, RIMPE_LEGENDS } from '../sri/catalog.js'
 
 /** @import { PropType } from 'vue' */
-const props = defineProps({ invoice: { type: /** @type {PropType<import('../types').Invoice>} */ (Object), required: true } })
+const props = defineProps({
+  invoice: { type: /** @type {PropType<import('../types').Invoice>} */ (Object), required: true },
+  doc: { type: /** @type {PropType<import('../types').InvoiceDocument>} */ (Object), required: true },
+})
 const emit = defineEmits(['done'])
 
-const inv = computed(() => props.invoice)
+const inv = computed(() => props.doc)
 const issuer = computed(() => inv.value.issuer)
 // Un RIDE sin autorización no vale: si la factura no la trae, se para.
 const authorization = computed(() => {
-  const a = inv.value.authorization
+  const a = props.invoice.authorization
   if (!a) throw new Error(`RIDE of invoice ${inv.value.accessKey} without authorization`)
   return a
 })
 // El logo es el que el emisor tiene HOY: la factura no guarda una copia (pesaría en cada una).
 // Si el emisor ya no existe, el RIDE sale sin logo.
-const logo = computed(() => state.logos.find((l) => l.issuerId === inv.value.issuerId) || null)
-const buyer = computed(() => inv.value.draft.buyer)
+const logo = computed(() => state.logos.find((l) => l.issuerId === props.invoice.issuerId) || null)
+const buyer = computed(() => inv.value.buyer)
 const finalConsumer = computed(() => buyer.value.idType === '07')
 const barcode = computed(() => code128Svg(inv.value.accessKey, { height: 50 }))
 
@@ -34,11 +40,6 @@ const barcode = computed(() => code128Svg(inv.value.accessKey, { height: 50 }))
 const VAT_ES = { 4: '15%', 5: '5%', 0: '0%', 6: 'NO OBJETO DE IVA', 7: 'EXENTO DE IVA', 10: '13%', 8: '8%', 2: '12%', 3: '14%' }
 /** @type {Record<string, string>} */
 const PAY_ES = { '01': 'SIN UTILIZACIÓN DEL SISTEMA FINANCIERO', 15: 'COMPENSACIÓN DE DEUDAS', 16: 'TARJETA DE DÉBITO', 17: 'DINERO ELECTRÓNICO', 18: 'TARJETA PREPAGO', 19: 'TARJETA DE CRÉDITO', 20: 'OTROS CON UTILIZACIÓN DEL SISTEMA FINANCIERO', 21: 'ENDOSO DE TÍTULOS' }
-const payment = computed(() => {
-  const code = inv.value.draft.payments[0].method
-  if (!PAYMENT_METHODS.some((p) => p.code === code)) throw new Error(`unknown payment method in invoice: ${code}`)
-  return PAY_ES[code]
-})
 
 // Subtotales por tarifa, en el orden del Anexo 2: primero las que tienen IVA.
 const subtotalRows = computed(() => {
@@ -126,14 +127,13 @@ onBeforeUnmount(() => {
 
         <div class="ride-bottom">
           <div class="ride-left">
-            <div v-if="buyer.email || buyer.phone" class="ride-box">
+            <div v-if="inv.extra.length" class="ride-box">
               <p><strong>{{ t('ride.extra') }}</strong></p>
-              <p v-if="buyer.email">Email: {{ buyer.email }}</p>
-              <p v-if="buyer.phone">Teléfono: {{ buyer.phone }}</p>
+              <p v-for="(x, i) in inv.extra" :key="i">{{ x.name }}: {{ x.value }}</p>
             </div>
-            <table class="ride-table">
+            <table v-if="inv.payments.length" class="ride-table">
               <thead><tr><th>{{ t('ride.payment') }}</th><th>{{ t('ride.value') }}</th></tr></thead>
-              <tbody><tr><td>{{ payment }}</td><td class="num">{{ inv.totals.total }}</td></tr></tbody>
+              <tbody><tr v-for="(p, i) in inv.payments" :key="i"><td>{{ PAY_ES[p.method] }}</td><td class="num">{{ p.total }}</td></tr></tbody>
             </table>
           </div>
           <table class="ride-table ride-totals">

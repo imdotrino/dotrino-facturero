@@ -12,6 +12,10 @@ export interface CodedError extends Error {
   code?: string
   problems?: Problem[]
   issuerId?: string
+  /** Cómo quedó la factura de la que habla el error. */
+  invoice?: Invoice
+  /** Lo que dijo el SRI. */
+  messages?: SriMessage[]
 }
 
 /** Los datos de un emisor (un RUC con su serie). */
@@ -218,6 +222,28 @@ export interface Invoice {
   lastCheckAt?: number
 }
 
+/** Una factura leída de su XML (sri/invoiceReader.js). No se guarda así: se guarda el XML. */
+export interface InvoiceDocument {
+  accessKey: string
+  issueDate: string
+  day: string
+  sequential: string
+  number: string
+  environment: string
+  issuer: IssuerData
+  buyer: Buyer
+  totals: Totals
+  payments: Array<{ method: string; total: string }>
+  /** Los campos adicionales, tal como vienen. */
+  extra: Array<{ name: string; value: string }>
+}
+
+/** Por qué no sirve una clave de acceso escrita a mano. */
+export type KeyProblem = 'length' | 'check-digit' | 'not-invoice' | 'environment'
+
+/** Por qué no se corrigió una factura (se explica en su pantalla). */
+export type InvoiceNotice = 'already-authorized' | 'still-processing'
+
 /** Qué pasa con una fila al importar. */
 export type ImportStatus = 'new' | 'exists' | 'invalid' | 'skip'
 /** Una fila de un reporte importado, ya convertida. */
@@ -250,5 +276,5 @@ export interface AppState {
 }
 
 /** Por dónde va una emisión (para enseñarlo). */
-export type EmitStep = 'signing' | 'sending' | 'authorizing'
+export type EmitStep = 'checking' | 'signing' | 'sending' | 'authorizing'
 export type OnProgress = (step: EmitStep) => void

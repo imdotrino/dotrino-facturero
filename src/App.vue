@@ -17,7 +17,7 @@ import ImportView from './components/ImportView.vue'
 import UnlockDialog from './components/UnlockDialog.vue'
 
 /** @typedef {import('./types').Invoice} Invoice */
-/** Qué factura está abierta. @typedef {{ day: string, accessKey: string }} InvoiceRef */
+/** Qué factura está abierta. @typedef {{ day: string, accessKey: string, notice?: import('./types').InvoiceNotice }} InvoiceRef */
 
 const TABS = ['invoices', 'new', 'buyers', 'products', 'import', 'settings']
 // La pestaña sobrevive a un refresco; abrir la app de cero vuelve a Facturas (§4).
@@ -60,11 +60,14 @@ function showInvoice (target) {
   detailOpen.value = true
 }
 
-/** @param {Invoice} invoice */
-function onEmitted (invoice) {
+/**
+ * @param {Invoice} invoice
+ * @param {import('./types').InvoiceNotice} [notice]
+ */
+function onEmitted (invoice, notice) {
   correcting.value = null
   setTab('invoices')
-  showInvoice({ day: invoice.day, accessKey: invoice.accessKey })
+  showInvoice({ day: invoice.day, accessKey: invoice.accessKey, notice })
 }
 
 /** @param {Invoice} invoice */
