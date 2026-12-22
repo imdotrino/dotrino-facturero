@@ -235,9 +235,13 @@ async function submit () {
     await refreshSettings()
     emit('emitted', invoice)
   } catch (e) {
-    // El SRI ya la tenía: se enseña como quedó y por qué no se corrigió.
+    // El SRI ya la tenía: se enseña como quedó y por qué no valió la enviada.
     const stop = noticeOf(e)
-    if (stop) { emit('emitted', stop.invoice, stop.notice); return }
+    if (stop) {
+      await refreshSettings().catch((err) => toast(errorText(err), 'error'))
+      emit('emitted', stop.invoice, stop.notice)
+      return
+    }
     console.error('[facturero] emit:', e)
     toast(errorText(e), 'error')
   } finally {

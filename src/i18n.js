@@ -85,6 +85,8 @@ const messages = {
     },
     recover: {
       title: 'Recuperar factura',
+      foundOne: 'Faltaba la factura {numbers} y se recuperó del SRI.',
+      foundMany: 'Faltaban {count} facturas y se recuperaron del SRI: {numbers}.',
       keys: 'Clave de acceso (una por línea)',
       where: 'Son 49 dígitos: están en el PDF de la factura y en SRI en línea.',
       file: 'O sube el XML de la factura',
@@ -210,6 +212,7 @@ const messages = {
       notice: {
         'already-authorized': 'El SRI ya había autorizado esta factura tal como se envió antes, así que no se corrigió. Los datos que ves son los autorizados.',
         'still-processing': 'El SRI ya tiene esta factura y todavía la está procesando, así que no se corrigió. Consulta más tarde si la autorizó.',
+        'number-taken': 'El SRI ya tenía otra factura con este número: es la que ves. La que acabas de llenar no se emitió; sigue en Nueva factura.',
       },
     },
     settings: {
@@ -346,6 +349,7 @@ const messages = {
       'not-an-invoice-xml': 'Este archivo no es el XML de una factura.',
       'correction-check-failed': 'No se corrigió: no se pudo preguntar al SRI si ya había autorizado esta factura. Revisa tu conexión y vuelve a intentarlo.',
       'issuer-changed': 'Cambiaste el RUC, la serie o el ambiente desde que se numeró esta factura: no se puede corregir con esos datos.',
+      'sequential-used': 'Ya hay una factura de hoy con ese número. Pon en Ajustes el número siguiente que corresponde.',
       'invalid-draft': 'Revisa los campos marcados.',
       'not-correctable': 'Esta factura ya no se puede corregir.',
       'issuer-not-found': 'El emisor de esta factura ya no existe.',
@@ -485,6 +489,8 @@ const messages = {
     },
     recover: {
       title: 'Recover invoice',
+      foundOne: 'Invoice {numbers} was missing and has been recovered from the SRI.',
+      foundMany: '{count} invoices were missing and have been recovered from the SRI: {numbers}.',
       keys: 'Access key (one per line)',
       where: 'It has 49 digits: find it on the invoice’s PDF and in SRI en línea.',
       file: 'Or upload the invoice’s XML',
@@ -610,6 +616,7 @@ const messages = {
       notice: {
         'already-authorized': 'The SRI had already authorized this invoice as it was sent before, so it was not corrected. The details shown are the authorized ones.',
         'still-processing': 'The SRI already has this invoice and is still processing it, so it was not corrected. Check later whether it was authorized.',
+        'number-taken': 'The SRI already had another invoice with this number: the one shown here. The one you just filled in was not issued; it is still in New invoice.',
       },
     },
     settings: {
@@ -746,6 +753,7 @@ const messages = {
       'not-an-invoice-xml': 'This file is not an invoice XML.',
       'correction-check-failed': 'Not corrected: the SRI could not be asked whether it had already authorized this invoice. Check your connection and try again.',
       'issuer-changed': 'You changed the RUC, series or environment since this invoice was numbered: it cannot be corrected with those details.',
+      'sequential-used': 'There is already an invoice from today with that number. Set the right next number in Settings.',
       'invalid-draft': 'Check the highlighted fields.',
       'not-correctable': 'This invoice can no longer be corrected.',
       'issuer-not-found': 'The issuer of this invoice no longer exists.',

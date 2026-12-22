@@ -11,6 +11,15 @@ export function ecuadorToday (now = new Date()) {
   return { issueDate: `${parts.day}/${parts.month}/${parts.year}`, day: `${parts.year}-${parts.month}-${parts.day}` }
 }
 
+/**
+ * El día siguiente.
+ * @param {string} day  'aaaa-mm-dd'
+ */
+export function nextDay (day) {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
+}
+
 /** 'aaaa-mm' del mes de Ecuador. */
 export function ecuadorMonth (now = new Date()) {
   return ecuadorToday(now).day.slice(0, 7)

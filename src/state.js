@@ -5,6 +5,7 @@ import { reactive } from 'vue'
 import { listIssuers, listBuyers, listProducts, listLogos, listSavedDrafts } from './lib/repo.js'
 import { storedSignatures, onSignerChange } from './lib/signature.js'
 import { readyIssuers } from './lib/issuers.js'
+import { recoverMissing } from './lib/gaps.js'
 import { getStore } from './services/store.js'
 import { errorText } from './i18n.js'
 
@@ -22,6 +23,8 @@ export const state = reactive(/** @type {import('./types').AppState} */ ({
   backup: null,
   // Sube cuando llegan facturas de la bóveda: la lista la mira para recargarse.
   invoicesVersion: 0,
+  // Números de las facturas que faltaban y se recuperaron solas desde que se abrió la app.
+  recovered: [],
   toast: null,
 }))
 
@@ -37,11 +40,40 @@ export async function boot () {
     const store = await getStore()
     watchBackup(store)
     await refreshSettings()
+    watchGaps()
   } catch (e) {
     console.error('[facturero] boot:', e)
     state.bootError = e
   } finally {
     state.booting = false
+  }
+}
+
+let watchingGaps = false
+
+/** Busca las facturas que falten al abrir y mientras siga abierta. Los límites, en lib/gaps.js. */
+function watchGaps () {
+  if (watchingGaps) return
+  watchingGaps = true
+  searchGaps()
+  setInterval(searchGaps, 3_600_000)
+}
+
+// Nadie lo pidió, así que un fallo no se enseña: queda en la consola y se sigue más tarde.
+async function searchGaps () {
+  try {
+    // Una pestaña a la vez: dos harían las mismas preguntas.
+    await navigator.locks.request('facturero.gaps', { ifAvailable: true }, async (lock) => {
+      if (!lock) return
+      for (const issuer of await listIssuers()) {
+        const found = await recoverMissing(issuer)
+        if (!found.length) continue
+        state.recovered.push(...found.map((i) => i.number))
+        state.invoicesVersion++
+      }
+    })
+  } catch (e) {
+    console.error('[facturero] missing invoices:', e)
   }
 }
 

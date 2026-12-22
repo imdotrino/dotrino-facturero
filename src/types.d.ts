@@ -241,8 +241,22 @@ export interface InvoiceDocument {
 /** Por qué no sirve una clave de acceso escrita a mano. */
 export type KeyProblem = 'length' | 'check-digit' | 'not-invoice' | 'environment'
 
-/** Por qué no se corrigió una factura (se explica en su pantalla). */
-export type InvoiceNotice = 'already-authorized' | 'still-processing'
+/** Por qué no valió lo que se envió (se explica en la pantalla de la factura). */
+export type InvoiceNotice = 'already-authorized' | 'still-processing' | 'number-taken'
+
+/** Los números que faltan de una serie y lo que ya se le preguntó al SRI (lib/gaps.js). */
+export interface GapRecord {
+  /** La primera factura con el código numérico calculado: antes de ella no se busca. */
+  since: { sequential: number; day: string }
+  /** Huecos, con el momento en que se notaron. */
+  seen: Array<{ from: number; to: number; at: number }>
+  /** Tramos que no se vuelven a preguntar. */
+  unknown: Array<[from: number, to: number]>
+  /** El número que quedó a medias y el día por el que se sigue. */
+  asking: { sequential: number; day: string; failures: number } | null
+  /** No se pregunta antes de este momento. */
+  nextAt: number
+}
 
 /** Qué pasa con una fila al importar. */
 export type ImportStatus = 'new' | 'exists' | 'invalid' | 'skip'
@@ -272,6 +286,7 @@ export interface AppState {
   drafts: SavedDraft[]
   backup: import('@dotrino/store').VaultBackupStatus | null
   invoicesVersion: number
+  recovered: string[]
   toast: { message: string; kind: string } | null
 }
 

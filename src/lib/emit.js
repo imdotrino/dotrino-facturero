@@ -10,13 +10,13 @@
 // El secuencial se reserva ANTES de firmar: un fallo a medio camino deja un hueco en la
 // numeración, nunca dos facturas con el mismo número.
 
-import { buildAccessKey } from '../sri/accessKey.js'
+import { invoiceAccessKey } from '../sri/accessKey.js'
 import { buildInvoiceXml, toBase64Utf8 } from '../sri/xml.js'
 import { signDocument } from '../sri/xades.js'
 import { computeInvoice, validate } from '../sri/invoice.js'
 import { receptionEnvelope, authorizationEnvelope, parseReception, parseAuthorization, callSri } from '../sri/soap.js'
 import { readInvoice, invoiceData } from '../sri/invoiceReader.js'
-import { listIssuers, listBuyers, saveIssuer, saveInvoice, listSignatureRecords } from './repo.js'
+import { listIssuers, listBuyers, saveIssuer, saveInvoice, getInvoice, startGapRecord, listSignatureRecords } from './repo.js'
 import { currentSigner } from './signature.js'
 import { issuerProblems } from './issuers.js'
 import { findBuyerKey } from './buyers.js'
@@ -76,18 +76,12 @@ export async function emitInvoice (draft, { onProgress = () => {} } = {}) {
 
   const { issueDate, day } = ecuadorToday()
   const seq = Number(issuer.nextSequential)
-  await saveIssuer({ ...issuer, nextSequential: seq + 1 })
   const sequential = String(seq).padStart(9, '0')
-
-  const accessKey = buildAccessKey({
-    date: issueDate,
-    docType: '01',
-    ruc: issuer.ruc,
-    environment: issuer.environment,
-    establishment: issuer.establishment,
-    emissionPoint: issuer.emissionPoint,
-    sequential,
-  })
+  const accessKey = await invoiceAccessKey(issuer, sequential, issueDate, issuer.id)
+  // Repetir el número el mismo día da la misma clave, y guardarla pisaría la que ya está.
+  if (await getInvoice(day, accessKey)) throw codeError('sequential-used', `there is already an invoice ${accessKey}`)
+  await startGapRecord(issuer, seq, day)
+  await saveIssuer({ ...issuer, nextSequential: seq + 1 })
 
   /** @type {Invoice} */
   const invoice = {
@@ -109,7 +103,27 @@ export async function emitInvoice (draft, { onProgress = () => {} } = {}) {
   onProgress('signing')
   invoice.signedXmlGz = await gzipText(await signDocument(buildInvoiceXml({ issuer, draft, accessKey, sequential, issueDate }), signer))
   await saveInvoice(invoice)
-  return submitInvoice(invoice, { onProgress })
+  const sent = await submitInvoice(invoice, { onProgress })
+  if (await belongsToAnother(invoice, sent)) throw codeError('number-taken', `the SRI already had another invoice with ${accessKey}`, { invoice: sent })
+  return sent
+}
+
+/**
+ * Dos aparatos sin sincronizar pueden dar el mismo número el mismo día, y entonces la clave es
+ * la misma: el SRI dice «ya la tengo» (43/70) y la autorizada es la del otro. Se distinguen por
+ * la firma y no por los datos: dos ventas iguales siguen siendo dos.
+ * @param {Invoice} mine
+ * @param {Invoice} sent
+ */
+async function belongsToAnother (mine, sent) {
+  if (sent.status !== 'authorized' || !mine.signedXmlGz || !sent.authorizedXmlGz) return false
+  if (!sent.history.some((h) => h.step === 'reception' && h.messages.some((m) => ALREADY_RECEIVED.has(m.id)))) return false
+  return signatureValue(await gunzipText(mine.signedXmlGz)) !== signatureValue(await gunzipText(sent.authorizedXmlGz))
+}
+
+/** @param {string} xml */
+function signatureValue (xml) {
+  return xml.match(/<(?:\w+:)?SignatureValue[^>]*>([^<]*)</)?.[1].replace(/\s+/g, '')
 }
 
 /**

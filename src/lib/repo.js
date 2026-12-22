@@ -6,6 +6,9 @@
 //                                                                   SELLADA (mismo uuid)
 //                                 { id: 'logo:<uuid>', logo }     el logo de ese emisor para su RIDE,
 //                                                                   ya reducido (ver lib/logo.js)
+//                                 { id: 'gaps:<ruc>-<ambiente>-<estab>-<punto>', … }
+//                                                                   los números que faltan de esa
+//                                                                   serie (ver lib/gaps.js)
 //                                 { id: 'draft', draft }          la factura a medio escribir (el
 //                                                                   formulario, autoguardado)
 //   facturero.drafts              un borrador GUARDADO por entrada; id = uuid. El usuario lo
@@ -48,6 +51,7 @@ const DRAFTS = 'facturero.drafts'
 const ISSUER_PREFIX = 'issuer:'
 const SIGNATURE_PREFIX = 'signature:'
 const LOGO_PREFIX = 'logo:'
+const GAPS_PREFIX = 'gaps:'
 
 /** @type {Readonly<IssuerData>} */
 export const EMPTY_ISSUER = Object.freeze({
@@ -181,6 +185,41 @@ export function saveLogo (issuerId, { dataUrl, width, height }) {
 /** @param {string} issuerId */
 export function removeLogo (issuerId) {
   return removeSetting(LOGO_PREFIX + issuerId)
+}
+
+// ---------- los números que faltan ----------
+
+// Por serie y no por emisor: si el emisor se quita y se vuelve a crear, la numeración es la
+// misma y lo ya preguntado sigue valiendo.
+/** @param {IssuerData} i */
+const gapsId = (i) => `${GAPS_PREFIX}${i.ruc}-${i.environment}-${i.establishment}-${i.emissionPoint}`
+
+/**
+ * @param {IssuerData} issuer
+ * @returns {Promise<import('../types').GapRecord | null>}
+ */
+export async function getGapRecord (issuer) {
+  const e = (await settings()).find((x) => x.id === gapsId(issuer))
+  return e ? { since: e.since, seen: e.seen, unknown: e.unknown, asking: e.asking, nextAt: e.nextAt } : null
+}
+
+/**
+ * @param {IssuerData} issuer
+ * @param {import('../types').GapRecord} record
+ */
+export function saveGapRecord (issuer, { since, seen, unknown, asking, nextAt }) {
+  return writeSetting(gapsId(issuer), { since, seen, unknown, asking, nextAt })
+}
+
+/**
+ * Al emitir: la primera factura de la serie con la clave calculada abre su registro.
+ * @param {IssuerData} issuer
+ * @param {number} sequential
+ * @param {string} day
+ */
+export async function startGapRecord (issuer, sequential, day) {
+  if (await getGapRecord(issuer)) return
+  await saveGapRecord(issuer, { since: { sequential, day }, seen: [], unknown: [], asking: null, nextAt: 0 })
 }
 
 // ---------- compradores ----------
@@ -365,6 +404,20 @@ export async function listInvoices (month) {
   const all = []
   for (const key of keys) all.push(.../** @type {Invoice[]} */ (await store.listThread(key)))
   return all.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * Las facturas emitidas desde un día ('aaaa-mm-dd'), de todos los emisores.
+ * @param {string} day
+ * @returns {Promise<Invoice[]>}
+ */
+export async function listInvoicesSince (day) {
+  const store = await getStore()
+  const keys = (await store.listThreadKeys()).filter((k) => k.startsWith(INVOICES_PREFIX) && k >= INVOICES_PREFIX + day)
+  /** @type {Invoice[]} */
+  const all = []
+  for (const key of keys) all.push(.../** @type {Invoice[]} */ (await store.listThread(key)))
+  return all
 }
 
 /**

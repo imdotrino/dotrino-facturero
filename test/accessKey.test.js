@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAccessKey, parseAccessKey, mod11 } from '../src/sri/accessKey.js'
+import { buildAccessKey, invoiceAccessKey, parseAccessKey, mod11 } from '../src/sri/accessKey.js'
 
 // Ejemplo de la ficha técnica de comprobantes electrónicos del SRI.
 const SRI_EXAMPLE = '2110201101179214673900110020010000000011234567813'
@@ -41,18 +41,36 @@ test('mod11 maps 11 to 0 and 10 to 1', () => {
   if (withTen) assert.equal(mod11(withTen), 1)
 })
 
-test('a random numeric code still yields a valid key', () => {
-  const key = buildAccessKey({
-    date: new Date(2026, 8, 16), docType: '01', ruc: '1790011674001', environment: '1',
-    establishment: '001', emissionPoint: '001', sequential: '123',
-  })
-  assert.match(key, /^\d{49}$/)
-  assert.equal(key.slice(0, 8), '16092026')
+const SECRET = '00000000-0000-4000-8000-000000000001'
+const ISSUER = { ruc: '1790011674001', environment: '1', establishment: '001', emissionPoint: '001' }
+
+// Valor fijo: si la fórmula cambia, las facturas ya emitidas no se podrían rehacer.
+test('the numeric code of an invoice never changes', async () => {
+  const key = await invoiceAccessKey(ISSUER, 123, '16/09/2026', SECRET)
   assert.equal(parseAccessKey(key).valid, true)
+  assert.equal(parseAccessKey(key).numericCode, '27955317')
+  assert.equal(await invoiceAccessKey(ISSUER, '000000123', '16/09/2026', SECRET), key)
+})
+
+test('the numeric code depends on the number, the series, the environment and the secret, not on the date', async () => {
+  const code = async (issuer, sequential, date, secret) => parseAccessKey(await invoiceAccessKey({ ...ISSUER, ...issuer }, sequential, date, secret)).numericCode
+  const base = await code({}, 123, '16/09/2026', SECRET)
+  assert.equal(await code({}, 123, '17/09/2026', SECRET), base)
+  const others = await Promise.all([
+    code({}, 124, '16/09/2026', SECRET),
+    code({ ruc: '1760013210001' }, 123, '16/09/2026', SECRET),
+    code({ environment: '2' }, 123, '16/09/2026', SECRET),
+    code({ establishment: '002' }, 123, '16/09/2026', SECRET),
+    code({ emissionPoint: '002' }, 123, '16/09/2026', SECRET),
+    code({}, 123, '16/09/2026', SECRET.replace(/1$/, '2')),
+  ])
+  assert.equal(new Set([base, ...others]).size, 7)
+  await assert.rejects(invoiceAccessKey(ISSUER, 123, '16/09/2026', ''), { code: 'bad-secret' })
 })
 
 test('bad input stops with a code instead of producing a wrong key', () => {
   assert.throws(() => buildAccessKey({ date: '16/09/2026', docType: '01', ruc: '123', environment: '1', establishment: '001', emissionPoint: '001', sequential: 1 }), { code: 'bad-ruc' })
-  assert.throws(() => buildAccessKey({ date: '16/09/2026', docType: '01', ruc: '1790011674001', environment: '3', establishment: '001', emissionPoint: '001', sequential: 1 }), { code: 'bad-environment' })
+  assert.throws(() => buildAccessKey({ date: '16/09/2026', docType: '01', ruc: '1790011674001', environment: '3', establishment: '001', emissionPoint: '001', sequential: 1, numericCode: '12345678' }), { code: 'bad-environment' })
   assert.throws(() => buildAccessKey({ date: '16/09/2026', docType: '01', ruc: '1790011674001', environment: '1', establishment: '001', emissionPoint: '001', sequential: 1234567890 }), { code: 'bad-sequential' })
+  assert.throws(() => buildAccessKey({ date: '16/09/2026', docType: '01', ruc: '1790011674001', environment: '1', establishment: '001', emissionPoint: '001', sequential: 1 }), { code: 'bad-numericCode' })
 })

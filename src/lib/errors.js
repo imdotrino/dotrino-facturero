@@ -27,15 +27,15 @@ export function codeOf (e) {
 }
 
 /**
- * Si el error dice que el SRI ya tiene la factura y por eso no se corrigió, cómo quedó y por
- * qué; si no, `null`.
+ * Si el error dice que el SRI ya tiene la factura y por eso no valió la enviada, cómo quedó y
+ * por qué; si no, `null`.
  * @param {unknown} e
  * @returns {{ notice: import('../types').InvoiceNotice, invoice: import('../types').Invoice } | null}
  */
 export function noticeOf (e) {
   const code = codeOf(e)
   const invoice = /** @type {CodedError} */ (e)?.invoice
-  return invoice && (code === 'already-authorized' || code === 'still-processing') ? { notice: code, invoice } : null
+  return invoice && (code === 'already-authorized' || code === 'still-processing' || code === 'number-taken') ? { notice: code, invoice } : null
 }
 
 /**

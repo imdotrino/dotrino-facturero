@@ -44,7 +44,7 @@ export function mod11 (digits) {
  * @param {string} p.establishment   3 dígitos
  * @param {string} p.emissionPoint   3 dígitos
  * @param {string|number} p.sequential hasta 9 dígitos
- * @param {string} [p.numericCode]   8 dígitos; si falta se genera al azar
+ * @param {string} p.numericCode     8 dígitos (ver `numericCode`)
  */
 export function buildAccessKey (p) {
   const date = typeof p.date === 'string' ? p.date.replaceAll('/', '') : ddmmyyyy(p.date)
@@ -56,7 +56,7 @@ export function buildAccessKey (p) {
     establishment: exact(p.establishment, 3, 'establishment'),
     emissionPoint: exact(p.emissionPoint, 3, 'emissionPoint'),
     sequential: exact(String(p.sequential).padStart(9, '0'), 9, 'sequential'),
-    numericCode: exact(p.numericCode ?? randomDigits(8), 8, 'numericCode'),
+    numericCode: exact(p.numericCode, 8, 'numericCode'),
   }
   if (!['1', '2'].includes(parts.environment)) throw codeError('bad-environment', `environment must be 1 or 2, got ${parts.environment}`)
   const body = parts.date + parts.docType + parts.ruc + parts.environment +
@@ -101,9 +101,39 @@ function exact (value, len, name) {
   return s
 }
 
-/** @param {number} n */
-function randomDigits (n) {
-  const bytes = crypto.getRandomValues(new Uint8Array(n))
-  return Array.from(bytes, (b) => String(b % 10)).join('')
+/**
+ * El código numérico de una factura: 8 dígitos calculados, siempre los mismos para el mismo
+ * número. Así la clave de una factura que se pierda se puede rehacer (ver lib/gaps.js).
+ *
+ * Lleva un secreto (HMAC): el RUC, la serie y el secuencial están impresos en cualquier
+ * factura, y con ellos solos un tercero calcularía las claves de las demás y las consultaría
+ * en el SRI. `secret` es el id del emisor, un uuid al azar que está en el almacén (y en su
+ * respaldo) y no sale en ningún comprobante.
+ *
+ * NO SE CAMBIA: con otra fórmula, las facturas ya emitidas dejarían de poder rehacerse.
+ * @param {string} secret
+ * @param {{ docType: string, ruc: string, environment: string, establishment: string, emissionPoint: string, sequential: string }} p
+ */
+export async function numericCode (secret, { docType, ruc, environment, establishment, emissionPoint, sequential }) {
+  if (!secret) throw codeError('bad-secret', 'the numeric code needs the issuer id')
+  const utf8 = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', utf8.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const text = ['facturero-numeric-code-v1', docType, ruc, environment, establishment, emissionPoint, sequential].join('|')
+  const mac = await crypto.subtle.sign('HMAC', key, utf8.encode(text))
+  return String(new DataView(mac).getBigUint64(0) % 100_000_000n).padStart(8, '0')
+}
+
+/**
+ * La clave de acceso de una factura del emisor. La fecha no entra en el código numérico: es
+ * lo único que hay que probar al rehacerla.
+ * @param {import('../types').IssuerData} issuer
+ * @param {string | number} sequential
+ * @param {string} date    'dd/mm/aaaa'
+ * @param {string} secret  id del emisor con el que se emitió
+ */
+export async function invoiceAccessKey (issuer, sequential, date, secret) {
+  const { ruc, environment, establishment, emissionPoint } = issuer
+  const parts = { docType: DOC_TYPES.invoice, ruc, environment, establishment, emissionPoint, sequential: String(sequential).padStart(9, '0') }
+  return buildAccessKey({ ...parts, date, numericCode: await numericCode(secret, parts) })
 }
 

@@ -158,7 +158,9 @@ onMounted(load)
       <button class="btn primary" data-testid="go-settings" @click="emit('settings')">{{ t('ready.goSettings') }}</button>
     </div>
 
-    <section v-if="state.drafts.length" class="stack" data-testid="saved-drafts">
+    <p v-if="state.recovered.length" class="banner" role="status" data-testid="gaps-recovered">{{ t(state.recovered.length === 1 ? 'recover.foundOne' : 'recover.foundMany', { count: state.recovered.length, numbers: state.recovered.join(', ') }) }}</p>
+
+    <section v-if="state.drafts.length"class="stack" data-testid="saved-drafts">
       <h2 class="drafts-title">{{ t('list.drafts') }}</h2>
       <ul class="invoice-list">
         <li v-for="d in state.drafts" :key="d.key" class="invoice-item card draft-item" :data-draft-key="d.key" data-testid="saved-draft">

@@ -30,7 +30,7 @@ const browser = await chromium.launch()
 after(async () => { await browser.close(); pki.cleanup(); await rm(dir, { recursive: true, force: true }) })
 
 test('recover by key and by XML; an invoice already authorized is not corrected', { timeout: 180_000 }, async () => {
-  const key = buildAccessKey({ date: '16/09/2026', docType: '01', ruc: issuer.ruc, environment: '1', establishment: '001', emissionPoint: '001', sequential: 500 })
+  const key = buildAccessKey({ date: '16/09/2026', docType: '01', ruc: issuer.ruc, environment: '1', establishment: '001', emissionPoint: '001', sequential: 500, numericCode: '12345678' })
   const lost = XML_DECLARATION + buildInvoiceXml({ issuer, draft, accessKey: key, sequential: '000000500', issueDate: '16/09/2026' })
   const authorized = new Map([[key, lost]])
 
@@ -58,6 +58,8 @@ test('recover by key and by XML; an invoice already authorized is not corrected'
     }
     const asked = body.match(/\d{49}/)[0]
     seen.push(asked)
+    // La 502 solo la tiene el SRI, con la clave que calcule la app.
+    if (asked.slice(30, 39) === '000000502') authorized.set(asked, XML_DECLARATION + buildInvoiceXml({ issuer, draft, accessKey: asked, sequential: '000000502', issueDate: `${asked.slice(0, 2)}/${asked.slice(2, 4)}/${asked.slice(4, 8)}` }))
     const document = authorized.get(asked)
     return route.fulfill({
       status: 200,
@@ -96,7 +98,7 @@ test('recover by key and by XML; an invoice already authorized is not corrected'
   await page.getByTestId('recover-file').setInputFiles({ name: 'factura.xml', mimeType: 'text/xml', buffer: Buffer.from(lost) })
   await page.waitForFunction((k) => document.querySelector('[data-testid=recover-keys]').value === k, key)
   const wrong = key.slice(0, 48) + ((Number(key[48]) + 1) % 10)
-  const unknown = buildAccessKey({ date: '16/09/2026', docType: '01', ruc: issuer.ruc, environment: '1', establishment: '001', emissionPoint: '001', sequential: 501 })
+  const unknown = buildAccessKey({ date: '16/09/2026', docType: '01', ruc: issuer.ruc, environment: '1', establishment: '001', emissionPoint: '001', sequential: 501, numericCode: '12345678' })
   await page.getByTestId('recover-keys').fill([key.match(/.{1,10}/g).join(' '), wrong, unknown].join('\n'))
   await page.getByTestId('recover-submit').click()
   const results = page.getByTestId('recover-result')
@@ -142,6 +144,23 @@ test('recover by key and by XML; an invoice already authorized is not corrected'
   assert.equal(await page.getByTestId('detail-status').innerText(), 'Autorizada')
   assert.match(await page.getByTestId('invoice-detail').innerText(), /Original/)
   assert.equal(await page.getByTestId('correct').isDisabled(), true)
+
+  // --- la 502 se repartió y no está: al abrir se nota sin preguntar, y un día después vuelve sola
+  await page.getByTestId('tab-settings').click()
+  await page.getByTestId('edit-issuer').click()
+  await page.getByTestId('issuer-next-sequential').fill('503')
+  await page.getByTestId('save-issuer').click()
+  await page.getByTestId('issuer-form').waitFor({ state: 'detached' })
+  seen.length = 0
+  await page.reload()
+  await page.getByTestId('issuer-item').or(page.getByTestId('invoice-list')).first().waitFor({ timeout: 30_000 })
+  await page.waitForTimeout(3000)
+  assert.deepEqual(seen, [])
+  await page.clock.setSystemTime(Date.now() + 25 * 3_600_000)
+  await page.reload()
+  await page.getByTestId('tab-invoices').click()
+  await page.getByTestId('gaps-recovered').filter({ hasText: 'Faltaba la factura 001-001-000000502 y se recuperó del SRI.' }).waitFor({ timeout: 30_000 })
+  assert.equal(seen.length, 1)
 
   assert.deepEqual(problems, [])
   await ctx.close()

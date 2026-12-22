@@ -17,12 +17,13 @@ Este README es para quien desarrolla.
 | Paso | Dónde | Detalle |
 |---|---|---|
 | XML de la factura | `src/sri/xml.js` | esquema **1.1.0**, escrito ya en forma canónica C14N |
-| Clave de acceso | `src/sri/accessKey.js` | 49 dígitos, módulo 11 |
+| Clave de acceso | `src/sri/accessKey.js` | 49 dígitos, módulo 11, código numérico calculado |
 | Abrir la firma | `src/sri/p12.js` | node-forge; la llave se importa a WebCrypto **no extraíble** |
 | Firmar | `src/sri/xades.js` | XAdES-BES, RSA-SHA1, plantilla de [ec-sri-invoice-signer](https://github.com/bryancalisto/ec-sri-invoice-signer) |
 | Enviar y consultar | `src/sri/soap.js` | directo al SRI, **sin servidor intermedio** |
 | Leer un comprobante | `src/sri/invoiceReader.js` | del XML a los datos de la app (lo contrario de `xml.js`) |
 | Recuperar | `src/lib/recover.js` | por clave de acceso, consultando al SRI |
+| Buscar las que faltan | `src/lib/gaps.js` | rehace la clave de los números que faltan y las recupera sola |
 | Guardar | `src/lib/repo.js` | `@dotrino/store`, un hilo por día |
 | RIDE | `src/components/RidePrint.vue` | HTML + diálogo de impresión, con los datos del XML **autorizado**; código de barras en `src/lib/code128.js` |
 
@@ -204,6 +205,43 @@ y guiones) o se sube el XML.
   seguros…) o formas de pago fuera de la tabla 24. Se rechazan diciéndolo
   (`sri-unsupported-invoice`), porque la app no sabría enseñar un total que cuadre.
 
+### El código numérico se calcula
+
+Los 8 dígitos de la clave que elige el emisor salían al azar. Ahora salen de `numericCode`:
+HMAC-SHA256 del tipo de comprobante, RUC, ambiente, serie y secuencial, con el **id del emisor**
+como secreto, reducido a 8 dígitos.
+
+- **Por qué con secreto:** los demás datos están impresos en cualquier factura. Sin él, quien
+  tenga una calcularía las claves de las otras y las consultaría en el SRI.
+- **Por qué el id del emisor:** es un uuid al azar que ya estaba en `facturero.settings` (y en su
+  respaldo), aparte de las facturas, y no sale en el XML ni en el RIDE.
+- **La fecha no entra:** es lo único que hay que probar al rehacer una clave.
+- **La fórmula no se cambia:** las facturas ya emitidas dejarían de poder rehacerse. Una prueba
+  fija su valor.
+- **La clave se calcula una vez, al emitir.** Reenviar y corregir usan la guardada. Las facturas
+  de antes conservan la suya.
+- **Un número repetido el mismo día da la misma clave.** Si ya está guardada, no se emite
+  (`sequential-used`). Si la emitió otro aparato sin sincronizar, el SRI contesta 43/70; se
+  comparan las firmas y se avisa de que la nueva no se emitió (`number-taken`).
+
+### Las facturas que faltan se recuperan solas
+
+Al abrir la app, y cada hora mientras siga abierta, `recoverMissing` busca los números que
+faltan de cada serie, rehace su clave con cada fecha posible y la pide con `recoverInvoice`. Si
+aparece, se dice en una línea en Facturas. Si no, no se dice nada.
+
+- **Desde cuándo:** desde la primera factura con el código calculado. Emitirla abre el registro
+  `gaps:<ruc>-<ambiente>-<estab>-<punto>` en `facturero.settings`.
+- **Hasta dónde:** hasta el último número repartido, aunque no quede ninguna factura guardada.
+- **Fechas:** de la factura anterior a la siguiente, y nunca después del día en que se notó.
+- **Límites:** 24 h desde que se nota el hueco, 20 días probados por pasada, 6 h entre pasadas.
+- **No se repite:** un número que el SRI no conoce, o que no autorizó, queda en `unknown`. De un
+  tramo largo se prueban tres números por cada extremo; si ninguno existe, se marca entero.
+- **Errores:** sin conexión se sigue en la próxima pasada por el mismo día. Tras 5 respuestas
+  inservibles sobre un mismo número, se marca.
+- **No cubre** las facturas de antes de este cálculo, ni perder también el emisor (sin su id no
+  hay con qué rehacer la clave).
+
 ## Desarrollo
 
 ```bash
@@ -219,7 +257,7 @@ npm run test:e2e   # navegador + SRI de PRUEBAS (necesita red)
     firmador.
   - Genera los certificados de prueba con openssl en cada corrida. **Ningún `.p12` entra
     al repo.**
-  - Recuperar y corregir (`test/recover.test.js`) corren con el almacén en memoria y
+  - Recuperar, corregir y buscar las que faltan (`test/recover.test.js`, `test/gaps.test.js`) corren con el almacén en memoria y
     respuestas del SRI sintéticas (`test/helpers/`).
 - **`test/e2e/recover.e2e.mjs`** hace lo mismo en el navegador, con el SRI interceptado.
 - **`npm run test:e2e`** recorre además emisor → firma → emisión → respuesta real del SRI →
